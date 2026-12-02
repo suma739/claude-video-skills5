@@ -28,6 +28,10 @@ def main(src, spec_path, out):
             it["cap_im"] = ci
         else:
             it["cap_im"] = None
+    global SHADE
+    sa = np.zeros((700, W, 4), np.uint8)
+    sa[..., 3] = np.concatenate([np.linspace(0, 170, 250), np.full(450, 170)])[:, None].astype(np.uint8)
+    SHADE = Image.fromarray(sa)
     label = pill(spec["label"], 40, (0, 0, 0, 150)) if spec.get("label") else None
 
     dec = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-i", src, "-vf",
@@ -45,17 +49,15 @@ def main(src, spec_path, out):
         t = i / FPS; i += 1
         im = Image.fromarray(np.frombuffer(buf, np.uint8).reshape(H, W, 3)).convert("RGBA")
         # 상단 어둡게 (글씨 가독성)
-        shade = Image.new("RGBA", (W, 620), (0, 0, 0, 0))
-        sa = np.zeros((620, W, 4), np.uint8); sa[..., 3] = np.linspace(150, 0, 620)[:, None].astype(np.uint8)
-        im.alpha_composite(Image.fromarray(sa))
+        im.alpha_composite(SHADE, (0, 1000))
         cur = [it for it in items if it["start"] <= t < it["end"]]
         if cur:
             it = cur[-1]; lt = t - it["start"]
             if it["big_im"] is not None:
                 s = 1.0 if it["start"] == 0 else ease_back(lt * 5)
-                paste_c(im, it["big_im"], W / 2, 300 + it["big_im"].height / 2 * 0, s)
+                paste_c(im, it["big_im"], W / 2, 1250, s)
             if it["cap_im"] is not None:
-                paste_c(im, it["cap_im"], W / 2, 1380)
+                paste_c(im, it["cap_im"], W / 2, 1490)
         d = ImageDraw.Draw(im)
         d.rectangle([0, 0, W, 10], fill=(40, 40, 50)); d.rectangle([0, 0, int(W * t / dur), 10], fill=YELLOW)
         if label: paste_c(im, label, W / 2, 140)
