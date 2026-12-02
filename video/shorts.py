@@ -12,6 +12,8 @@
 import json, math, os, random, subprocess, sys, tempfile, wave
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from host import host_frame
 
 W, H, FPS = 1080, 1920, 30
 SR = 44100
@@ -208,7 +210,16 @@ def build(spec_path):
         for c in chunks:
             timed.append((sc["start"] + 0.05 + acc / total_chars * speech, c)); acc += len(c)
         sc["caps"] = timed
-    global X_STAMP; X_STAMP = emoji_img("❌", 170)
+    global X_STAMP; X_STAMP = emoji_img("❌", 150)
+    # lip-sync envelope (0..10 per video frame)
+    spf = SR // FPS
+    env = np.array([np.sqrt(np.mean(vtrack[i * spf:(i + 1) * spf] ** 2)) if i * spf < n else 0
+                    for i in range(int(total * FPS) + 2)])
+    ref = np.percentile(env[env > 1e-4], 90) if np.any(env > 1e-4) else 1
+    mouth = np.clip(env / ref, 0, 1)
+    mouth = np.where(mouth < 0.08, 0, mouth)
+    POSE = {"good": "thumb", "item": "thumb", "cta": "wave"}
+    use_host = spec.get("host", True)
     label_im = pill(spec.get("label", ""), 40, (0, 0, 0, 140)) if spec.get("label") else None
     cap_cache = {}
 
@@ -222,15 +233,23 @@ def build(spec_path):
         if sc["emo_im"] is not None:
             s = ease_back(lt * 5) if not hook else 1.0
             bob = math.sin(t * 6) * 12
-            paste_c(im, sc["emo_im"], W / 2, 500 + bob, s * (1 + 0.06 * pulse), rot=math.sin(t * 4) * 6)
+            ex = 800 if use_host else W / 2
+            paste_c(im, sc["emo_im"], ex, 470 + bob, s * (0.8 if use_host else 1) * (1 + 0.06 * pulse), rot=math.sin(t * 4) * 6)
+        if use_host:
+            fi = int(t * FPS); mq = int(round(mouth[min(fi, len(mouth) - 1)] * 10))
+            blink = ((t + 1.6) % 3.3) < 0.12
+            pose = POSE.get(sc["type"], "idle") if lt > 0.15 else "idle"
+            hop = -40 * math.exp(-lt * 10) if k > 0 else 0
+            hi = host_frame(mq, blink, pose, tuple(sc["tint"]))
+            paste_c(im, hi, 330, 505 + math.sin(t * 3.5) * 8 + hop, 0.85, rot=math.sin(t * 2.2) * 2.5)
         # badge
         if sc["badge_im"] is not None:
-            paste_c(im, sc["badge_im"], W / 2, 715, ease_back((lt - 0.05) * 6), rot=-3)
+            paste_c(im, sc["badge_im"], 800 if use_host else W / 2, 690 if use_host else 715, ease_back((lt - 0.05) * 6), rot=-3)
         # headline (hook: visible from frame 0, punches in)
         s = (1.1 - 0.1 * ease_out(lt * 6)) if hook else ease_back((lt - 0.08) * 5)
         paste_c(im, sc["big_im"], W / 2, 790 + sc["big_im"].height / 2, s * (1 + 0.035 * pulse))
         if sc["type"] == "bad" and lt > 0.3:  # X stamp over emoji
-            paste_c(im, X_STAMP, W / 2 + 110, 430, 2.2 - 1.2 * ease_out((lt - 0.3) * 6), rot=-12,
+            paste_c(im, X_STAMP, (880 if use_host else W / 2 + 110), 410, 2.2 - 1.2 * ease_out((lt - 0.3) * 6), rot=-12,
                     alpha=ease_out((lt - 0.3) * 6))
         # caption
         cur = [c for ts, c in sc["caps"] if ts <= t]
